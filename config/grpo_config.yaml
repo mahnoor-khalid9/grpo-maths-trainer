@@ -1,0 +1,159 @@
+# GRPO Algorithm Configuration
+# This file contains GRPO-specific hyperparameters
+
+grpo:
+  # Group sampling configuration (optimized for RTX 4000 Ada 20GB)
+  num_samples_per_prompt: 32  # Number of completions per question
+  # RTX 4000 Ada: Use 32 (NOT 64!) to fit in 20GB VRAM
+  # Larger GPUs (A100 80GB): Can use 64
+  # If OOM errors: Reduce to 24 or 16
+  
+  # Reward function
+  reward_type: "binary"  # Options: binary, length_normalized, cosine_schedule
+  length_penalty: 0.0  # Penalty for very long outputs (0.0 = no penalty)
+  format_reward: true  # Require proper \\boxed{} format
+  
+  # Advantage estimation
+  use_baseline_subtraction: true  # Subtract group mean
+  use_std_normalization: true  # Divide by group std
+  advantage_clipping: 10.0  # Clip advantages to prevent instability
+  
+  # Policy optimization
+  kl_coef: 0.04  # KL divergence penalty coefficient
+  # Higher = stay closer to reference model
+  # Typical range: 0.01 - 0.1
+  
+  cliprange: 0.2  # PPO-style clipping range
+  cliprange_value: 0.2  # Not used in GRPO (no value function)
+  
+  # Temperature sampling during rollout
+  temperature: 0.7  # Sampling temperature
+  top_p: 0.9  # Nucleus sampling
+  top_k: 50  # Top-k sampling (0 to disable)
+  do_sample: true  # Must be true for diverse completions
+  
+  # Generation constraints (optimized for 20GB VRAM)
+  max_new_tokens: 1024  # Reduced from 2048 for RTX 4000 Ada
+  min_new_tokens: 10  # Minimum tokens (prevent empty responses)
+  repetition_penalty: 1.0  # Penalty for repeating tokens
+  
+  # Training dynamics
+  num_rollout_steps: 1  # Number of policy updates per data collection
+  # GRPO typically uses 1 (collect data, update once, collect again)
+  
+  # Value/Advantage settings (even though no value model)
+  gamma: 1.0  # Discount factor (usually 1.0 for episodic tasks like math)
+  lam: 0.95  # GAE lambda (not used in standard GRPO)
+  
+  # Reference model
+  use_reference_model: true  # Keep frozen copy for KL divergence
+  reference_free: false  # Experimental: no reference model (not recommended)
+
+# Reward shaping strategies
+reward_shaping:
+  # Binary reward (default)
+  binary:
+    correct: 1.0
+    incorrect: 0.0
+  
+  # Length-normalized reward (encourage conciseness)
+  length_normalized:
+    correct_short: 1.2  # Bonus for short correct solutions
+    correct_long: 0.8  # Penalty for long correct solutions
+    length_threshold: 512  # Token count threshold
+  
+  # Cosine schedule reward (from LUFFY paper)
+  cosine_schedule:
+    use_cosine: false
+    min_length: 64
+    max_length: 2048
+
+# Verification settings
+verification:
+  method: "symbolic"  # Options: symbolic, regex, llm_judge
+  extract_boxed: true  # Extract answer from \\boxed{} format
+  normalize_answers: true  # Normalize mathematical expressions
+  
+  # Symbolic verification (using sympy)
+  symbolic:
+    tolerance: 1e-6  # Numerical tolerance for floating point
+    simplify: true  # Simplify expressions before comparison
+  
+  # Fallback to regex if symbolic fails
+  regex:
+    patterns:
+      - "\\\\boxed\\{(.+?)\\}"  # Standard LaTeX box
+      - "\\$\\$(.+?)\\$\\$"  # Display math
+      - "\\$(.+?)\\$"  # Inline math
+
+# Safety and stability
+safety:
+  # Prevent mode collapse
+  min_kl: 0.001  # Warning if KL too small (model not learning)
+  max_kl: 0.5  # Stop if KL too large (diverging)
+  
+  # Advantage statistics monitoring
+  min_advantage_std: 0.01  # Warning if std too small
+  max_advantage_mean_abs: 5.0  # Warning if mean too large
+  
+  # Reward statistics
+  min_reward_mean: 0.05  # Stop if no correct answers in batch
+  check_reward_distribution: true  # Log reward statistics
+
+# Advanced GRPO variants (experimental)
+variants:
+  # Difficulty-aware GRPO (from recent papers)
+  use_difficulty_weighting: false
+  difficulty_source: null  # Path to difficulty scores
+  
+  # Multi-aspect reward
+  use_multi_aspect: false
+  aspect_weights:
+    correctness: 0.7
+    conciseness: 0.2
+    clarity: 0.1
+  
+  # Experience replay (from ExGRPO)
+  use_experience_replay: false
+  replay_buffer_size: 10000
+  replay_ratio: 0.3  # Fraction of batch from replay
+
+# Logging and debugging
+debug:
+  log_completions: true  # Log generated completions
+  log_rewards: true  # Log reward distribution
+  log_advantages: true  # Log advantage statistics
+  save_rollouts: false  # Save all rollouts (uses a lot of space)
+  completion_log_freq: 100  # Log every N steps
+
+# Performance optimization
+performance:
+  use_cache: true  # Cache model outputs
+  compile_model: false  # Use torch.compile (requires PyTorch 2.0+)
+  use_cpu_offload: false  # Offload to CPU when memory constrained
+  
+# What these parameters mean:
+# ---------------------------
+# num_samples_per_prompt: The "group" in Group Relative Policy Optimization
+#   - More samples = better advantage estimation but slower
+#   - RTX 4000 Ada (20GB): Use 32
+#   - A100 80GB: Can use 64
+#   - If OOM: Reduce to 24 or 16
+#
+# kl_coef: How much to penalize diverging from reference model
+#   - Too high: model won't learn much
+#   - Too low: model might forget previous knowledge
+#   - 0.04 is proven to work well
+#
+# temperature: Controls randomness in sampling
+#   - 0.7 encourages diversity while staying reasonable
+#   - Must be > 0 for GRPO (need diverse samples)
+#
+# cliprange: Maximum policy update size
+#   - Prevents drastic policy changes
+#   - 0.2 is standard PPO value
+#
+# max_new_tokens: Maximum length of generated solutions
+#   - RTX 4000 Ada: 1024 (reduced from 2048 to save memory)
+#   - A100 80GB: Can use 2048
+#   - Affects memory usage significantly
